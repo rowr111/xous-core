@@ -48,15 +48,11 @@ impl fmt::Display for HwError {
 impl std::error::Error for HwError {}
 
 impl From<ResourceError> for HwError {
-    fn from(e: ResourceError) -> Self {
-        Self::Resources(e)
-    }
+    fn from(e: ResourceError) -> Self { Self::Resources(e) }
 }
 
 impl From<BioError> for HwError {
-    fn from(e: BioError) -> Self {
-        Self::Bio(e)
-    }
+    fn from(e: BioError) -> Self { Self::Bio(e) }
 }
 
 const FIFOS: [Fifo; 4] = [Fifo::Fifo0, Fifo::Fifo1, Fifo::Fifo2, Fifo::Fifo3];
@@ -225,9 +221,7 @@ fn calibrate() -> f64 {
 }
 
 impl BioLink for HwLink {
-    fn level(&mut self, fifo: usize) -> usize {
-        self.fifos[fifo].csr.rf(LEVEL[fifo]) as usize
-    }
+    fn level(&mut self, fifo: usize) -> usize { self.fifos[fifo].csr.rf(LEVEL[fifo]) as usize }
 
     fn write(&mut self, fifo: usize, words: &[u32]) {
         for &w in words {
@@ -272,9 +266,7 @@ impl BioLink for HwLink {
         }
     }
 
-    fn bio_clock_hz(&self) -> Option<u32> {
-        Some(self.claim.bio.get_bio_freq())
-    }
+    fn bio_clock_hz(&self) -> Option<u32> { Some(self.claim.bio.get_bio_freq()) }
 
     /// Through the FIFO3 window: every FIFO's page also shows the levels of
     /// all four and the event bits.

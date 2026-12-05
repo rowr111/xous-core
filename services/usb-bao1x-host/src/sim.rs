@@ -62,9 +62,7 @@ impl SimLink {
     }
 
     /// Prints every request and its reply.
-    pub fn set_verbose(&mut self, on: bool) {
-        self.verbose = on;
-    }
+    pub fn set_verbose(&mut self, on: bool) { self.verbose = on; }
 
     /// Ends the run (with a panic) once this much simulated time has
     /// passed, so that waiting for a device that never comes cannot hang.
@@ -73,9 +71,7 @@ impl SimLink {
     }
 
     /// Simulated time so far, in microseconds.
-    pub fn elapsed_us(&self) -> f64 {
-        self.cycles as f64 / self.cycles_per_us
-    }
+    pub fn elapsed_us(&self) -> f64 { self.cycles as f64 / self.cycles_per_us }
 
     fn line(&mut self) -> String {
         let mut s = String::new();
@@ -176,7 +172,5 @@ impl BioLink for SimLink {
     }
 
     /// The configuration's fclk, as given to `connect`.
-    fn bio_clock_hz(&self) -> Option<u32> {
-        Some((self.cycles_per_us * 1e6).round() as u32)
-    }
+    fn bio_clock_hz(&self) -> Option<u32> { Some((self.cycles_per_us * 1e6).round() as u32) }
 }

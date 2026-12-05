@@ -56,9 +56,7 @@ pub fn data(pid: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 /// The DATA PID for a data toggle: false is DATA0, true is DATA1.
-pub fn data_pid(toggle: bool) -> u8 {
-    if toggle { pid::DATA1 } else { pid::DATA0 }
-}
+pub fn data_pid(toggle: bool) -> u8 { if toggle { pid::DATA1 } else { pid::DATA0 } }
 
 #[cfg(test)]
 mod tests {

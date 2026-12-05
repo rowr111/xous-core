@@ -3,10 +3,10 @@
 //! other end of the cable. It enumerates whatever is attached and runs its
 //! driver, then checks the result against the model:
 //!
-//! - the keyboard (bio-sim's configs/usb_xact_ls.jsonc): has the model type
-//!   some text, and checks that the key presses spell it;
-//! - the mass storage device (configs/usb_xact_fs.jsonc): reads its
-//!   capacity and block 0, and checks the block against the model's.
+//! - the keyboard (bio-sim's configs/usb_xact_ls.jsonc): has the model type some text, and checks that the
+//!   key presses spell it;
+//! - the mass storage device (configs/usb_xact_fs.jsonc): reads its capacity and block 0, and checks the
+//!   block against the model's.
 //!
 //! The simulator must be started first, in "driven" serve mode; the runner
 //! sets core 0's clock itself, with the socket's `clock` request. Simulated
@@ -132,9 +132,7 @@ fn parse_args() -> Result<Options, String> {
 struct Logger;
 
 impl Log for Logger {
-    fn enabled(&self, _: &Metadata) -> bool {
-        true
-    }
+    fn enabled(&self, _: &Metadata) -> bool { true }
 
     fn log(&self, r: &Record) {
         if self.enabled(r.metadata()) {

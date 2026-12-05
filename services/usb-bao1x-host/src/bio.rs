@@ -80,31 +80,19 @@ impl<L: BioLink> Bio<L> {
         }
     }
 
-    pub fn link(&mut self) -> &mut L {
-        &mut self.link
-    }
+    pub fn link(&mut self) -> &mut L { &mut self.link }
 
     /// Gives the link back, for another `Bio` (a host controller) to use.
-    pub fn into_link(self) -> L {
-        self.link
-    }
+    pub fn into_link(self) -> L { self.link }
 
-    pub fn counters(&self) -> Counters {
-        self.counters
-    }
+    pub fn counters(&self) -> Counters { self.counters }
 
-    pub fn full_speed(&self) -> bool {
-        self.full_speed
-    }
+    pub fn full_speed(&self) -> bool { self.full_speed }
 
     /// One bit time, in microseconds.
-    pub fn bit_us(&self) -> f32 {
-        if self.full_speed { 1.0 / 12.0 } else { 1.0 / 1.5 }
-    }
+    pub fn bit_us(&self) -> f32 { if self.full_speed { 1.0 / 12.0 } else { 1.0 / 1.5 } }
 
-    pub fn wait_us(&mut self, us: u32) {
-        self.link.wait_us(us);
-    }
+    pub fn wait_us(&mut self, us: u32) { self.link.wait_us(us); }
 
     /// Writes command words, never more than FIFO0 has room for.
     fn push(&mut self, mut words: &[u32]) {

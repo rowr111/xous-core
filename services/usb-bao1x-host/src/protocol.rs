@@ -35,9 +35,7 @@ pub const OP_ERROR: u8 = 0x7F;
 
 impl Op {
     /// A command word: the opcode and up to 24 bits of payload.
-    pub fn word(self, payload: u32) -> u32 {
-        (self as u32) << 24 | (payload & 0xFF_FFFF)
-    }
+    pub fn word(self, payload: u32) -> u32 { (self as u32) << 24 | (payload & 0xFF_FFFF) }
 }
 
 /// Why core 0 refused a command: the low byte of an error reply.
@@ -320,9 +318,7 @@ pub struct RxPacket {
 
 impl RxPacket {
     /// No error flag set (RESP is not an error).
-    pub fn is_clean(&self) -> bool {
-        self.flags & !packet_flags::RESP == 0
-    }
+    pub fn is_clean(&self) -> bool { self.flags & !packet_flags::RESP == 0 }
 
     /// A DATA packet's payload, without the PID and CRC16.
     pub fn payload(&self) -> &[u8] {
@@ -371,9 +367,7 @@ pub struct RecordReader {
 }
 
 impl RecordReader {
-    pub fn feed(&mut self, words: &[u32]) {
-        self.words.extend(words);
-    }
+    pub fn feed(&mut self, words: &[u32]) { self.words.extend(words); }
 
     /// The next complete record, if there is one.
     pub fn next_record(&mut self) -> Result<Option<Record>, BadRecord> {

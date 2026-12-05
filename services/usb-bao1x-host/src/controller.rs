@@ -143,9 +143,7 @@ struct Tries {
 }
 
 impl Tries {
-    fn new(limit_ms: u32) -> Self {
-        Tries { limit_ms, last_frame: None, waited_ms: 0, errors: 0 }
-    }
+    fn new(limit_ms: u32) -> Self { Tries { limit_ms, last_frame: None, waited_ms: 0, errors: 0 } }
 
     /// A try went out in `frame` (frame numbers wrap at 2048, and tries
     /// are far less than 2 s apart).
@@ -158,9 +156,7 @@ impl Tries {
 
     /// The device answered (NAK, or DATA it had sent before): it is there,
     /// so the errors in a row start again.
-    fn answered(&mut self) {
-        self.errors = 0;
-    }
+    fn answered(&mut self) { self.errors = 0; }
 
     /// No answer, or a broken one: the third in a row ends the transaction.
     fn failed(&mut self, e: UsbError) -> Result<(), UsbError> {
@@ -168,9 +164,7 @@ impl Tries {
         if self.errors >= MAX_ERRORS { Err(e) } else { Ok(()) }
     }
 
-    fn out_of_time(&self) -> bool {
-        self.waited_ms >= self.limit_ms
-    }
+    fn out_of_time(&self) -> bool { self.waited_ms >= self.limit_ms }
 }
 
 fn bio_failed(e: BioError) -> UsbError {
@@ -464,9 +458,7 @@ impl<L: BioLink> Shared<L> {
     }
 }
 
-fn speed_name(full_speed: bool) -> &'static str {
-    if full_speed { "full" } else { "low" }
-}
+fn speed_name(full_speed: bool) -> &'static str { if full_speed { "full" } else { "low" } }
 
 /// The BIO as a cotton-usb-host host controller. A clone is another handle
 /// on the same BIO: `UsbBus` takes the controller, and a clone kept back
@@ -476,9 +468,7 @@ pub struct BioHostController<L: BioLink> {
 }
 
 impl<L: BioLink> Clone for BioHostController<L> {
-    fn clone(&self) -> Self {
-        BioHostController { shared: Rc::clone(&self.shared) }
-    }
+    fn clone(&self) -> Self { BioHostController { shared: Rc::clone(&self.shared) } }
 }
 
 impl<L: BioLink> BioHostController<L> {
@@ -507,14 +497,10 @@ impl<L: BioLink> BioHostController<L> {
 
     /// Direct access to the BIO, for what cotton has no call for (core 3's
     /// statistics, a simulator's device model). Not from inside a transfer.
-    pub fn with_bio<R>(&self, f: impl FnOnce(&mut Bio<L>) -> R) -> R {
-        f(&mut self.shared.borrow_mut().bio)
-    }
+    pub fn with_bio<R>(&self, f: impl FnOnce(&mut Bio<L>) -> R) -> R { f(&mut self.shared.borrow_mut().bio) }
 
     /// The speed the host is at now (it follows the device).
-    pub fn full_speed(&self) -> bool {
-        self.shared.borrow().config.full_speed
-    }
+    pub fn full_speed(&self) -> bool { self.shared.borrow().config.full_speed }
 
     /// Takes the BIO back once the bus, its streams and every other handle
     /// are gone; if one is left, the controller comes back unchanged.
@@ -553,8 +539,8 @@ impl<L: BioLink + 'static> BioHostController<L> {
 }
 
 impl<L: BioLink> HostController for BioHostController<L> {
-    type InterruptPipe = InterruptPipe<L>;
     type DeviceDetect = DeviceDetect<L>;
+    type InterruptPipe = InterruptPipe<L>;
 
     fn device_detect(&self) -> DeviceDetect<L> {
         DeviceDetect { shared: Rc::clone(&self.shared), reported: DeviceStatus::Absent, seen: None }

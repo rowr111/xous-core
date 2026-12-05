@@ -3,11 +3,10 @@
 //! failure, and the first failure ends the check. It needs nothing above
 //! the BIO programs: no enumeration, no driver.
 //!
-//! 1. The BIO programs answer (core 3 with a STATS record on FIFO3), and
-//!    core 0's bit period matches its clock.
+//! 1. The BIO programs answer (core 3 with a STATS record on FIFO3), and core 0's bit period matches its
+//!    clock.
 //! 2. With the device's power off, both lines are low.
-//! 3. With it on, a pull-up shows a device and its speed (the check moves
-//!    to that speed, as the host does).
+//! 3. With it on, a pull-up shows a device and its speed (the check moves to that speed, as the host does).
 //! 4. A bus reset, then the frames: SOFs at full speed, keep-alives at low.
 //! 5. GET_DESCRIPTOR(device, 8) to address 0, each stage tried a few times.
 //! 6. Core 3's statistics: what it decoded and how quickly (in step 5).
@@ -61,14 +60,10 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn passed(&self) -> bool {
-        self.failed.is_none()
-    }
+    pub fn passed(&self) -> bool { self.failed.is_none() }
 
     /// The whole report, one line after another.
-    pub fn text(&self) -> String {
-        self.lines.join("\n")
-    }
+    pub fn text(&self) -> String { self.lines.join("\n") }
 
     fn info(&mut self, line: String) {
         log::info!("{line}");
@@ -88,9 +83,7 @@ struct Failure {
 }
 
 impl Failure {
-    fn new(saw: impl Into<String>, hint: &'static str) -> Self {
-        Failure { saw: saw.into(), hint }
-    }
+    fn new(saw: impl Into<String>, hint: &'static str) -> Self { Failure { saw: saw.into(), hint } }
 }
 
 impl From<BioError> for Failure {
@@ -165,13 +158,9 @@ impl<L: BioLink> Check<'_, L> {
         self.bio.wait_us(us);
     }
 
-    fn line(&mut self) -> Result<Line, BioError> {
-        Ok(self.bio.status()?.line())
-    }
+    fn line(&mut self) -> Result<Line, BioError> { Ok(self.bio.status()?.line()) }
 
-    fn bit_period(&self) -> f32 {
-        self.q8 as f32 / 256.0
-    }
+    fn bit_period(&self) -> f32 { self.q8 as f32 / 256.0 }
 
     /// Takes the strays core 3 sent during a step and adds their number to
     /// what the step saw; each one is in the log just above.
@@ -659,9 +648,7 @@ fn flag_names(flags: u16) -> String {
     names.iter().filter(|(bit, _)| flags & bit != 0).map(|(_, n)| *n).collect::<Vec<_>>().join(", ")
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
-}
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ") }
 
 #[cfg(test)]
 mod tests {

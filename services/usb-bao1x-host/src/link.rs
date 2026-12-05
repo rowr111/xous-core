@@ -28,21 +28,15 @@ pub trait BioLink {
 
     /// The BIO's clock in Hz, if this link knows it: the bus check compares
     /// core 0's bit period with it.
-    fn bio_clock_hz(&self) -> Option<u32> {
-        None
-    }
+    fn bio_clock_hz(&self) -> Option<u32> { None }
 
     /// The FIFO levels and the event bits, if this link can read them
     /// (bio-sim's socket cannot).
-    fn snapshot(&mut self) -> Option<Snapshot> {
-        None
-    }
+    fn snapshot(&mut self) -> Option<Snapshot> { None }
 
     /// Has each core's program counter logged, if this link can (on the
     /// chip the BIO server logs them). Returns whether it did.
-    fn log_cores(&mut self) -> bool {
-        false
-    }
+    fn log_cores(&mut self) -> bool { false }
 }
 
 /// What the host CPU can read of the BIO without asking a core.
@@ -55,6 +49,4 @@ pub struct Snapshot {
 }
 
 /// Core 0's quantum clock for a speed, in Hz.
-pub fn bit_rate(full_speed: bool) -> u32 {
-    if full_speed { 12_000_000 } else { 1_500_000 }
-}
+pub fn bit_rate(full_speed: bool) -> u32 { if full_speed { 12_000_000 } else { 1_500_000 } }

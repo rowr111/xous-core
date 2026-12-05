@@ -238,9 +238,7 @@ mod service {
         }
     }
 
-    fn speed_name(full_speed: bool) -> &'static str {
-        if full_speed { "full" } else { "low" }
-    }
+    fn speed_name(full_speed: bool) -> &'static str { if full_speed { "full" } else { "low" } }
 
     /// The bus as core 0 sees it: the line, the device's power, the frames.
     fn bus_state(bio: &mut Bio<HwLink>) -> String {
