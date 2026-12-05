@@ -19,6 +19,10 @@
 //! commands first (`detach`, `set skew_ns 50`), and the pin options make
 //! the host's idea of the fixture wrong in one way, so that the check's
 //! failures can be tried.
+//!
+//! `--pins` puts D+, D-, DIR and PWR on other BIO pins than the Dabao's,
+//! for a configuration whose device, edge clocks and input inversion use
+//! the same ones.
 
 use std::ops::ControlFlow;
 use std::pin::pin;
@@ -55,6 +59,9 @@ usage: bio-sim-host [options]
   --dir-high         take a high DIR pin to drive the bus (the fixture wants
                      it low)
   --no-invert        take the D+ and D- inputs as not inverted (they are)
+  --pins DP,DM,DIR,PWR
+                     the BIO pins of D+, D-, DIR and PWR (default the
+                     Dabao's, 18,17,23,19)
   --debug            log at debug level
   --verbose          print every socket request and reply";
 
@@ -72,8 +79,20 @@ struct Options {
     pwr_on_high: bool,
     dir_high: bool,
     no_invert: bool,
+    /// D+, D-, DIR and PWR, if not the Dabao's.
+    pins: Option<[u8; 4]>,
     debug: bool,
     verbose: bool,
+}
+
+/// `--pins`: four BIO pin numbers, comma separated.
+fn pin_list(v: &str) -> Result<[u8; 4], String> {
+    let pins = v
+        .split(',')
+        .map(|p| p.trim().parse::<u8>().ok().filter(|&n| n < 32))
+        .collect::<Option<Vec<u8>>>()
+        .ok_or_else(|| format!("--pins: BIO pins are 0 to 31: {v:?}"))?;
+    pins.try_into().map_err(|_| format!("--pins: four pins (D+, D-, DIR, PWR), not {v:?}"))
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -91,6 +110,7 @@ fn parse_args() -> Result<Options, String> {
         pwr_on_high: false,
         dir_high: false,
         no_invert: false,
+        pins: None,
         debug: false,
         verbose: false,
     };
@@ -120,6 +140,7 @@ fn parse_args() -> Result<Options, String> {
             "--pwr-on-high" => o.pwr_on_high = true,
             "--dir-high" => o.dir_high = true,
             "--no-invert" => o.no_invert = true,
+            "--pins" => o.pins = Some(pin_list(&value()?)?),
             "--debug" => o.debug = true,
             "--verbose" => o.verbose = true,
             "-h" | "--help" => return Err(USAGE.into()),
@@ -228,6 +249,12 @@ fn run(o: &Options) -> Result<(), String> {
     }
     if o.no_invert {
         config.pins.inputs_inverted = false;
+    }
+    if let Some([dp, dm, dir, pwr]) = o.pins {
+        config.pins.dp = dp;
+        config.pins.dm = dm;
+        config.pins.dir = dir;
+        config.pins.pwr = pwr;
     }
     for command in &o.model {
         println!("model: {command}: {}", link.usb(command));

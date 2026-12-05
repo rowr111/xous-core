@@ -92,7 +92,7 @@ impl Reply {
 /// of it is a run-time setting of core 0 (the PINS command).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Pins {
-    /// BIO pin of D+; D- must be the pin below it.
+    /// BIO pin of D+; D- must be next to it, on either side.
     pub dp: u8,
     pub dm: u8,
     /// BIO pin of the level shifter's direction input.
@@ -431,6 +431,24 @@ mod tests {
         pins.inputs_inverted = false;
         assert_eq!(pins.word(), 0x0109_DE32);
         assert_eq!(Pins::DABAO.word(), 0x0149_DE32);
+    }
+
+    #[test]
+    fn pins_word_takes_any_pins() {
+        // pin 31 and pin 0 in neighbouring fields, every flag set
+        let pins = Pins {
+            dp: 30,
+            dm: 31,
+            dir: 0,
+            pwr: 29,
+            dir_drive_high: true,
+            pwr_on_high: true,
+            inputs_inverted: true,
+        };
+        assert_eq!(pins.word(), 0x017E_83FE);
+        // D+ below D-
+        let pins = Pins { dp: 17, dm: 18, inputs_inverted: false, ..Pins::DABAO };
+        assert_eq!(pins.word(), 0x0109_DE51);
     }
 
     #[test]

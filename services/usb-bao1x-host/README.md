@@ -170,7 +170,10 @@ XFER outcomes, core 3's worst-case timing and the device model's counts.
 `--check` runs the bus check instead. `--model CMD` sends the device model
 a command first (`detach`, `set skew_ns 50`), and `--pwr-on-high`,
 `--dir-high` and `--no-invert` get the fixture wrong on purpose, to see
-which step fails and what its hint says.
+which step fails and what its hint says. `--pins DP,DM,DIR,PWR` moves the
+four pins off the Dabao's (D+ and D- must be next to each other, in
+either order), for a config whose device, edge clocks and `i_inv` use the
+same ones.
 
 In the bio-usb-bench repository, `scripts/rust_host.py` runs five host cases
 (each device, clean and with one answer in five broken, and the keyboard
@@ -180,6 +183,7 @@ broken ones, and check the step that fails and its hint. One of them breaks
 FIFO3's room event in bio-sim's config, the fault that gives the first chip
 run's log; another clears the edge cores' use_extclk bits, as the HAL did
 on the second. bio-sim's socket cannot read the event bits, so there the
-check logs no snapshot.
+check logs no snapshot. Its `pins_` cases run the host with the four pins
+elsewhere: at both ends of the BIO's 32, D+ below D-, and DIR on pin 31.
 
 `cargo test -p usb-bao1x-host` runs the unit tests, which need no simulator.
