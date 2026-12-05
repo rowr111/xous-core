@@ -40,6 +40,5 @@
     ],
     "files.trimTrailingWhitespace": true,
     "editor.formatOnSave": true,
-    "cSpell.language": "en,fr",
-    "baochip.xousCorePath": "c:\\code\\xous-core"
+    "cSpell.language": "en,fr"
 }
