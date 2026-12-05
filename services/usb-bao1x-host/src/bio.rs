@@ -230,14 +230,7 @@ impl<L: BioLink> Bio<L> {
             while let Some(r) = self.records.pop_front() {
                 match r {
                     Record::Packet(p) if p.flags & packet_flags::RESP != 0 => return Ok(Some(p)),
-                    Record::Drop(n) => {
-                        log::warn!("core 3 dropped {n} packet(s)");
-                        self.counters.dropped += n;
-                    }
-                    other => {
-                        log::warn!("core 3 reported {other:?}, which answers nothing");
-                        self.counters.strays += 1;
-                    }
+                    other => self.stray(other),
                 }
             }
             if self.collect()? {
@@ -245,6 +238,44 @@ impl<L: BioLink> Bio<L> {
             }
             if waited >= limit {
                 return Ok(None);
+            }
+            self.link.wait_us(self.poll_us);
+            waited += self.poll_us;
+        }
+    }
+
+    /// A record that is not the answer the host waits for: logged, and
+    /// counted.
+    fn stray(&mut self, r: Record) {
+        match r {
+            Record::Drop(n) => {
+                log::warn!("core 3 dropped {n} packet(s)");
+                self.counters.dropped += n;
+            }
+            other => {
+                log::warn!("core 3 reported {other:?}, which answers nothing");
+                self.counters.strays += 1;
+            }
+        }
+    }
+
+    /// Takes what core 3 has reported between transactions, where nothing
+    /// is an answer: each record is logged and counted as a stray. Waits as
+    /// long as an answer may take, so that a packet core 3 still holds back
+    /// is taken too. Returns how many strays there were.
+    pub fn take_strays(&mut self) -> Result<u32, BioError> {
+        let before = self.counters.strays;
+        let limit = (200.0 * self.bit_us()) as u32;
+        let mut waited = 0;
+        loop {
+            while let Some(r) = self.records.pop_front() {
+                self.stray(r);
+            }
+            if self.collect()? {
+                continue;
+            }
+            if waited >= limit {
+                return Ok(self.counters.strays - before);
             }
             self.link.wait_us(self.poll_us);
             waited += self.poll_us;

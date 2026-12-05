@@ -38,13 +38,19 @@ pub struct Config {
     /// otherwise the device is logged and not reported, as core 0 cannot
     /// talk to it.
     pub full_speed: bool,
-    /// The length of a bus reset; the spec asks for at least 10 ms.
+    /// The length of a bus reset; USB 2.0 section 7.1.7.5 asks a root port
+    /// for at least 50 ms (10 ms is the least for a hub's port).
     pub reset_us: u32,
     /// The microseconds that pass for each millisecond the stack asks to
     /// wait: 1000 on the chip, less in a simulator, where time is dear.
     pub us_per_ms: u32,
-    /// NAKs to one control or bulk transaction before giving up on it.
-    pub nak_limit: u32,
+    /// How long a device may keep one control transaction waiting with
+    /// NAKs, in milliseconds of bus time (frames). USB 2.0 section 9.2.6.4
+    /// gives a standard request 5 s.
+    pub control_nak_ms: u32,
+    /// The same for a bulk transaction, which may wait on the device's
+    /// medium: a flash stick NAKed its first READ CAPACITY for 262 ms.
+    pub bulk_nak_ms: u32,
     /// Poll interrupt endpoints at least this often, in frames, whatever
     /// the driver asks for.
     pub max_interval_frames: Option<u16>,
@@ -56,9 +62,10 @@ impl Config {
         Config {
             pins: Pins::DABAO,
             full_speed,
-            reset_us: 10_000,
+            reset_us: 50_000,
             us_per_ms: 1_000,
-            nak_limit: 10_000,
+            control_nak_ms: 5_000,
+            bulk_nak_ms: 30_000,
             max_interval_frames: None,
         }
     }
@@ -125,6 +132,47 @@ enum Step<T> {
     Error(UsbError),
 }
 
+/// How the tries of one transaction are going: the errors in a row, and how
+/// long the device has kept it waiting, from the frames the tries went out
+/// in (core 0's frame timer runs whether or not SOFs are on).
+struct Tries {
+    limit_ms: u32,
+    last_frame: Option<u16>,
+    waited_ms: u32,
+    errors: u32,
+}
+
+impl Tries {
+    fn new(limit_ms: u32) -> Self {
+        Tries { limit_ms, last_frame: None, waited_ms: 0, errors: 0 }
+    }
+
+    /// A try went out in `frame` (frame numbers wrap at 2048, and tries
+    /// are far less than 2 s apart).
+    fn went_out(&mut self, frame: u16) {
+        if let Some(last) = self.last_frame {
+            self.waited_ms += u32::from(frame.wrapping_sub(last) & 0x7FF);
+        }
+        self.last_frame = Some(frame);
+    }
+
+    /// The device answered (NAK, or DATA it had sent before): it is there,
+    /// so the errors in a row start again.
+    fn answered(&mut self) {
+        self.errors = 0;
+    }
+
+    /// No answer, or a broken one: the third in a row ends the transaction.
+    fn failed(&mut self, e: UsbError) -> Result<(), UsbError> {
+        self.errors += 1;
+        if self.errors >= MAX_ERRORS { Err(e) } else { Ok(()) }
+    }
+
+    fn out_of_time(&self) -> bool {
+        self.waited_ms >= self.limit_ms
+    }
+}
+
 fn bio_failed(e: BioError) -> UsbError {
     log::error!("{e}");
     UsbError::ProtocolError
@@ -186,41 +234,47 @@ impl<L: BioLink> Shared<L> {
         Ok((answer, frame))
     }
 
-    /// Repeats a transaction until `judge` is satisfied, NAKs run out, or it
-    /// has failed MAX_ERRORS times.
+    /// How long a device may keep a transaction to `endpoint` waiting:
+    /// endpoint 0 is control, the others bulk (interrupt polls do not wait).
+    fn nak_ms(&self, endpoint: u8) -> u32 {
+        if endpoint == 0 { self.config.control_nak_ms } else { self.config.bulk_nak_ms }
+    }
+
+    /// Repeats a transaction until `judge` is satisfied, the device has kept
+    /// it waiting `limit_ms` (with NAKs), or it has failed MAX_ERRORS times
+    /// in a row.
     fn until_done<T>(
         &mut self,
         packets: &[&[u8]],
         max_payload: usize,
+        limit_ms: u32,
         mut judge: impl FnMut(Answer) -> Step<T>,
     ) -> Result<T, UsbError> {
-        let (mut errors, mut naks) = (0, 0);
+        let mut tries = Tries::new(limit_ms);
         loop {
-            let (answer, _) = self.transaction(packets, max_payload).map_err(bio_failed)?;
+            let (answer, frame) = self.transaction(packets, max_payload).map_err(bio_failed)?;
+            tries.went_out(frame);
             match judge(answer) {
                 Step::Done(v) => return Ok(v),
                 Step::Fail(e) => return Err(e),
                 Step::Nak => {
                     self.counters.naks += 1;
-                    naks += 1;
+                    tries.answered();
                 }
                 // A device that keeps sending the wrong toggle is as stuck
                 // as one that keeps NAKing, so these count against the same
                 // limit.
                 Step::Duplicate => {
                     self.counters.duplicates += 1;
-                    naks += 1;
+                    tries.answered();
                 }
                 Step::Error(e) => {
-                    errors += 1;
-                    if errors >= MAX_ERRORS {
-                        return Err(e);
-                    }
+                    tries.failed(e)?;
                     self.counters.retries += 1;
                     log::debug!("{}; trying again", usb_error_name(e));
                 }
             }
-            if naks >= self.config.nak_limit {
+            if tries.out_of_time() {
                 return Err(UsbError::Timeout);
             }
         }
@@ -240,7 +294,8 @@ impl<L: BioLink> Shared<L> {
         ];
         let token = usb::token(pid::SETUP, address, 0);
         let data = usb::data(pid::DATA0, &bytes);
-        self.until_done(&[&token, &data], 0, |a| match a {
+        let limit = self.nak_ms(0);
+        self.until_done(&[&token, &data], 0, limit, |a| match a {
             Answer::Ack => Step::Done(()),
             // A device may not NAK a SETUP, but trying again costs nothing.
             Answer::Nak => Step::Nak,
@@ -253,7 +308,8 @@ impl<L: BioLink> Shared<L> {
     fn out(&mut self, address: u8, endpoint: u8, toggle: bool, payload: &[u8]) -> Result<(), UsbError> {
         let token = usb::token(pid::OUT, address, endpoint);
         let data = usb::data(usb::data_pid(toggle), payload);
-        self.until_done(&[&token, &data], 0, |a| match a {
+        let limit = self.nak_ms(endpoint);
+        self.until_done(&[&token, &data], 0, limit, |a| match a {
             Answer::Ack => Step::Done(()),
             Answer::Nak => Step::Nak,
             Answer::Stall => Step::Fail(UsbError::Stall),
@@ -271,7 +327,8 @@ impl<L: BioLink> Shared<L> {
         max_packet: usize,
     ) -> Result<Vec<u8>, UsbError> {
         let token = usb::token(pid::IN, address, endpoint);
-        self.until_done(&[&token], max_packet, |a| match a {
+        let limit = self.nak_ms(endpoint);
+        self.until_done(&[&token], max_packet, limit, |a| match a {
             Answer::Data { toggle: t, payload } if t == toggle => Step::Done(payload),
             Answer::Data { .. } => Step::Duplicate,
             Answer::Nak => Step::Nak,
@@ -725,5 +782,40 @@ impl<L: BioLink> Stream for InterruptPipe<L> {
         drop(s);
         cx.waker().wake_by_ref();
         Poll::Pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_in_a_row() {
+        let mut tries = Tries::new(5_000);
+        assert!(tries.failed(UsbError::Timeout).is_ok());
+        assert!(tries.failed(UsbError::Timeout).is_ok());
+        // A NAK in between: the device is there, so the count starts again.
+        tries.answered();
+        assert!(tries.failed(UsbError::CrcError).is_ok());
+        assert!(tries.failed(UsbError::CrcError).is_ok());
+        assert!(matches!(tries.failed(UsbError::CrcError), Err(UsbError::CrcError)));
+    }
+
+    #[test]
+    fn time_from_frames() {
+        let mut tries = Tries::new(10);
+        tries.went_out(2_040);
+        assert!(!tries.out_of_time());
+        // Frame numbers wrap at 2048: 2040 to 5 is 13 frames.
+        tries.went_out(2_045);
+        tries.went_out(5);
+        assert_eq!(tries.waited_ms, 13);
+        assert!(tries.out_of_time());
+        // Many tries in one frame take no time.
+        let mut quick = Tries::new(10);
+        for _ in 0..100 {
+            quick.went_out(7);
+        }
+        assert!(!quick.out_of_time());
     }
 }

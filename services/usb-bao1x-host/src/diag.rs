@@ -10,7 +10,11 @@
 //!    to that speed, as the host does).
 //! 4. A bus reset, then the frames: SOFs at full speed, keep-alives at low.
 //! 5. GET_DESCRIPTOR(device, 8) to address 0, each stage tried a few times.
-//! 6. Core 3's statistics: what it decoded and how quickly.
+//! 6. Core 3's statistics: what it decoded and how quickly (in step 5).
+//!
+//! Records core 3 sends that answer no transaction (strays: on the chip, a
+//! few come after a bus reset) are logged as they come, and counted on the
+//! line of the step they came in.
 
 use std::fmt::Write;
 
@@ -107,10 +111,13 @@ type StepFn<C> = fn(&mut C) -> Step;
 /// logs it as it goes. It leaves the device powered at the speed it found
 /// ([`Bio::full_speed`]), with the frames stopped.
 pub fn bus_check<L: BioLink>(bio: &mut Bio<L>, config: &Config) -> Report {
-    let mut check = Check { bio, config, q8: 0, report: Report::default() };
+    let mut check = Check { bio, config, q8: 0, strays_before: 0, report: Report::default() };
     for (i, (name, step)) in Check::<L>::ORDER.into_iter().enumerate() {
         let n = i + 1;
-        match step(&mut check) {
+        // Step 6 counts the strays of step 5 itself.
+        let result = step(&mut check)
+            .and_then(|saw| if n < STEPS { check.with_strays(saw).map_err(Failure::from) } else { Ok(saw) });
+        match result {
             Ok(saw) => check.report.info(format!("bus check {n}/{STEPS}: {name}: {saw}: PASS")),
             Err(f) => {
                 check.report.warn(format!("bus check {n}/{STEPS}: {name}: {}: FAIL", f.saw));
@@ -136,6 +143,8 @@ struct Check<'a, L: BioLink> {
     config: &'a Config,
     /// Core 0's bit period, in 1/256 cycle.
     q8: u32,
+    /// The strays counted before step 5, which step 6 leaves out.
+    strays_before: u32,
     report: Report,
 }
 
@@ -162,6 +171,16 @@ impl<L: BioLink> Check<'_, L> {
 
     fn bit_period(&self) -> f32 {
         self.q8 as f32 / 256.0
+    }
+
+    /// Takes the strays core 3 sent during a step and adds their number to
+    /// what the step saw; each one is in the log just above.
+    fn with_strays(&mut self, saw: String) -> Result<String, BioError> {
+        Ok(match self.bio.take_strays()? {
+            0 => saw,
+            1 => format!("{saw}; 1 stray record from core 3"),
+            n => format!("{saw}; {n} stray records from core 3"),
+        })
     }
 
     /// Cycles of the BIO clock in bit times.
@@ -392,6 +411,10 @@ impl<L: BioLink> Check<'_, L> {
     }
 
     fn get_descriptor(&mut self) -> Step {
+        // From here on core 3's worst cases, which step 6 judges, are this
+        // step's own: strays from before (after the reset) are left out.
+        self.bio.stats()?;
+        self.strays_before = self.bio.counters().strays;
         let setup = [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x08, 0x00];
         let token = usb::token(pid::SETUP, 0, 0);
         let data = usb::data(pid::DATA0, &setup);
@@ -423,6 +446,7 @@ impl<L: BioLink> Check<'_, L> {
     fn core3(&mut self) -> Step {
         let stats = self.bio.stats()?;
         let counters = self.bio.counters();
+        let strays = counters.strays - self.strays_before;
         let verdict = self.bits(stats.done);
         let saw = format!(
             "{} packets, CRC verdict at most {verdict:.1} bits after the SE0, first transition read at most \
@@ -430,18 +454,26 @@ impl<L: BioLink> Check<'_, L> {
             stats.packets,
             self.bits(stats.sop_lag),
             stats.dropped + counters.dropped,
-            counters.strays
+            strays
         );
         if stats.dropped + counters.dropped != 0 {
             return Err(Failure::new(saw, "core 3 fell behind and dropped packets"));
         }
         if verdict > VERDICT_LIMIT_BITS {
-            return Err(Failure::new(
-                saw,
-                "core 3's CRC verdict comes too late for the ACK: is the BIO clock lower than 700 MHz?",
-            ));
+            return Err(Failure::new(saw, late_hint(strays)));
         }
         Ok(saw)
+    }
+}
+
+/// The hint for a CRC verdict too late for the ACK, given the strays that
+/// came in step 5.
+fn late_hint(strays: u32) -> &'static str {
+    if strays > 0 {
+        "core 3 times the strays as packets too, and they may be what came late: the log above has each of \
+         them, with its stamp (BIO clock cycles)"
+    } else {
+        "core 3's CRC verdict comes too late for the ACK: is the BIO clock lower than 700 MHz?"
     }
 }
 
@@ -564,9 +596,9 @@ fn explain(samples: &[Snapshot]) -> &'static str {
          BRINGUP.md explains"
     } else if samples.iter().all(|s| s.levels[2] > 0 || s.events & EDGES != 0) {
         // Between packets FIFO2 is empty almost all of the time.
-        "edge records keep coming, so core 3 never gets back to sending: something toggles D+ or D- all the \
-         time (a scope shows it; a host needs 15k pull-downs on both lines), or cores 1 and 2 are clocked from \
-         the wrong pins"
+        "edge records keep coming, so core 3 never gets back to sending: cores 1 and 2 may not be clocked by \
+         their pins (the use_extclk bits in SFR_EXTCLOCK), or something toggles D+ or D- all the time (a scope \
+         shows it)"
     } else if samples.iter().any(|s| s.levels[3] > 0) {
         "records wait in FIFO3: core 3 sends, but later than the host waits for an answer (200 bit times)"
     } else if samples.iter().all(|s| s.events & RECORD_ROOM == 0) {
@@ -674,6 +706,9 @@ mod tests {
         let lost = Seen { timeouts: 1, unreported: 4, unreported_hint: Some("look here"), ..Seen::default() };
         assert_eq!(lost.failure("SETUP").hint, "look here");
         assert!(lost.failure("SETUP").saw.ends_with("0 other, 4 not reported by core 3"));
+        // A late verdict with strays about: they come first.
+        assert!(late_hint(0).contains("700 MHz"));
+        assert!(late_hint(6).starts_with("core 3 times the strays"));
     }
 
     #[test]
@@ -698,6 +733,8 @@ mod tests {
         let no_room = Snapshot { levels: [0; 4], events: REPLY_ROOM };
         assert!(explain(&[]).starts_with("core 3 sent nothing on FIFO3"));
         assert!(explain(&[edges; 3]).starts_with("edge records keep coming"));
+        // On the chip that was the edge cores' clock: it comes first.
+        assert!(explain(&[edges; 3]).contains("SFR_EXTCLOCK"));
         // One look at an empty FIFO2 rules out a flood.
         assert!(explain(&[edges, quiet, edges]).starts_with("core 3 could send"));
         assert!(explain(&[quiet, waiting, quiet]).starts_with("records wait in FIFO3"));

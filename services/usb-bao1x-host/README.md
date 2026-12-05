@@ -57,8 +57,11 @@ are loaded.
   the answer comes from FIFO3.
 - **Transfers.** Toggles are checked here. DATA with the previous toggle is
   a repeat (our ACK got lost); the BIO ACKed it again, and the data is
-  dropped. A NAK is retried up to `Config::nak_limit` times. No answer or a
-  broken one is retried, and the third in a row ends the transfer. A short
+  dropped. A NAK is retried for as long as the device may take, counted in
+  frames: `Config::control_nak_ms` (5 s, USB 2.0's limit for a standard
+  request) for endpoint 0, `Config::bulk_nak_ms` (30 s) for the others. No
+  answer or a broken one is retried, and the third in a row ends the
+  transfer; a NAK between them starts the count again. A short
   packet ends an IN data stage, and a bulk OUT transfer that fills its last
   packet ends with a zero-length one.
 - **Interrupt endpoints** are polled once per interval, using the frame
@@ -70,9 +73,10 @@ are loaded.
   speed it changes core 0's clock (`BioLink::set_bit_clock`) and sends PINS
   and SPEED again. PINS turns the device's power off, so it attaches again,
   now at the right speed. Cores 1 to 3 follow core 0.
-- **The reset.** Core 0 times the whole bus reset, and the SOFs (or
-  keep-alives) start right after it, through the 50 ms cotton then waits:
-  a device suspends after 3 ms of idle bus.
+- **The reset.** Core 0 times the whole bus reset (`Config::reset_us`,
+  50 ms, what USB 2.0 asks of a root port), and the SOFs (or keep-alives)
+  start right after it, through the 50 ms cotton then waits: a device
+  suspends after 3 ms of idle bus.
 - **The keyboard driver** sends SET_PROTOCOL (boot) and SET_IDLE (0) before
   polling, which cotton-usb-host-hid does not. A keyboard may STALL SET_IDLE.
 
@@ -106,7 +110,10 @@ step, with PASS or FAIL and, on a failure, a hint:
    that speed);
 4. a bus reset, then SOFs (keep-alives at low speed), one per millisecond;
 5. GET_DESCRIPTOR(device, 8) to address 0, each try logged;
-6. core 3's worst-case decoding times, and no dropped packets.
+6. core 3's worst-case decoding times in step 5, and no dropped packets.
+
+Records core 3 sends that answer nothing (strays) are logged as they come,
+and a step's line ends with how many came during it.
 
 The first failure ends the check, and the host starts anyway. With no
 device plugged in, step 3 fails, which is expected. When core 3 has not
@@ -129,7 +136,13 @@ dabao-console's `usbhost` command talks to the running service:
 
 On its first run on a chip the bus check passed steps 1 to 4 and stopped at
 step 5: core 3 decoded the answers, but nothing it sent reached the host.
-The bring-up runbook is in the bio-usb-bench repository (BRINGUP.md).
+The cause was in bao1x-hal (`bio_hw.rs` cleared the edge cores' use_extclk
+bits when it set up core 3), fixed since. On the third run the host
+enumerated a flash stick and read its capacity and block 0. Step 6 failed
+there because core 3's worst cases included stray records from after
+step 4's bus reset; it now covers step 5 alone. The bring-up runbook is in
+the bio-usb-bench repository
+(BRINGUP.md).
 
 ## Running against bio-sim
 
@@ -165,7 +178,8 @@ with the host starting at full speed) and checks the simulator's own error
 count too. Its `check_` cases run the bus check on a healthy fixture and on
 broken ones, and check the step that fails and its hint. One of them breaks
 FIFO3's room event in bio-sim's config, the fault that gives the first chip
-run's log. bio-sim's socket cannot read the event bits, so there the check
-logs no snapshot.
+run's log; another clears the edge cores' use_extclk bits, as the HAL did
+on the second. bio-sim's socket cannot read the event bits, so there the
+check logs no snapshot.
 
 `cargo test -p usb-bao1x-host` runs the unit tests, which need no simulator.
