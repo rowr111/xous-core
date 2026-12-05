@@ -439,7 +439,7 @@ impl BioSharedState {
                 self.bio.wo(bio_bdma::SFR_QDIV3, sfr_value);
                 self.bio.rmwf(
                     bio_bdma::SFR_EXTCLOCK_USE_EXTCLK,
-                    self.bio.rf(bio_bdma::SFR_EXTCLOCK_USE_EXTCLK) & 0xb0111,
+                    self.bio.rf(bio_bdma::SFR_EXTCLOCK_USE_EXTCLK) & 0b0111,
                 );
             }
         };
