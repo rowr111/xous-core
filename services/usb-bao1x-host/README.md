@@ -184,6 +184,7 @@ FIFO3's room event in bio-sim's config, the fault that gives the first chip
 run's log; another clears the edge cores' use_extclk bits, as the HAL did
 on the second. bio-sim's socket cannot read the event bits, so there the
 check logs no snapshot. Its `pins_` cases run the host with the four pins
-elsewhere: at both ends of the BIO's 32, D+ below D-, and DIR on pin 31.
+elsewhere: at both ends of the BIO's 32, D+ below D-, and DIR on pin 31;
+one gives core 0 data pins that are not neighbours, which it must refuse.
 
 `cargo test -p usb-bao1x-host` runs the unit tests, which need no simulator.

@@ -20,7 +20,7 @@ use std::fmt::Write;
 use crate::bio::{Bio, BioError};
 use crate::controller::Config;
 use crate::link::{BioLink, Snapshot, bit_rate};
-use crate::protocol::{Line, RxPacket, XferOutcome, events, packet_flags};
+use crate::protocol::{CmdError, Line, RxPacket, XferOutcome, events, packet_flags};
 use crate::usb::{self, pid};
 
 /// The number of steps.
@@ -199,6 +199,13 @@ impl<L: BioLink> Check<'_, L> {
                 return Err(Failure::new(
                     e.to_string(),
                     "core 0 runs another build of usb_host: rebuild the image",
+                ));
+            }
+            Err(e @ BioError::Refused { error: CmdError::BadPins, .. }) => {
+                return Err(Failure::new(
+                    e.to_string(),
+                    "core 0 refused the pin map: D+ and D- must be on neighbouring BIO pins, and the four \
+                     pins all different (Pins in protocol.rs)",
                 ));
             }
             Err(e) => return Err(e.into()),
