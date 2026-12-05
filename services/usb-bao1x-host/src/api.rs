@@ -7,7 +7,7 @@ use xous_ipc::Buffer;
 /// The name the service registers with xous-names.
 pub const SERVER_NAME: &str = "_USB host on the BIO_";
 
-/// Room for a reply: the bus check's report is the longest, under 2 KiB.
+/// Room for a reply: the bus check's report is the longest, under 3 KiB.
 pub const REPLY_BYTES: usize = 8192;
 
 #[derive(num_derive::FromPrimitive, num_derive::ToPrimitive, Copy, Clone, Debug, PartialEq, Eq)]
@@ -28,6 +28,10 @@ pub enum Opcode {
     LogDebug = 5,
     /// Logs at Info level again.
     LogInfo = 6,
+    /// What the host CPU can see of the BIO: the FIFO levels and the event
+    /// bits, three times 1 ms apart; the BIO server logs the cores' program
+    /// counters. The host keeps running.
+    Snapshot = 7,
 }
 
 /// A reply.

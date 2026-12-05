@@ -153,6 +153,36 @@ pub mod status_flags {
     pub const DROPPED: u32 = 1 << 6;
 }
 
+/// The BIO's event bits, as the cores read them (x30) and the host CPU sees
+/// them ([`crate::link::Snapshot`]). Bits 31:24 are the FIFO event triggers
+/// the programs ask for (set up by whoever loads them); core 0 keeps the
+/// shared bits below, and core 3 sets ACK and END.
+pub mod events {
+    /// One bit time in 1/4 cycle, from core 0 (0 until the speed is set).
+    pub const BIT_TIME_SHIFT: u32 = 5;
+    pub const BIT_TIME_MASK: u32 = 0xFFF;
+    /// Core 0 drives the bus.
+    pub const TX: u32 = 1 << 17;
+    /// The receiver reports the BIO's own packets too.
+    pub const ECHO: u32 = 1 << 18;
+    /// A STATS record is asked for; core 3 clears it when it writes one.
+    pub const STATS: u32 = 1 << 19;
+    /// Core 0 waits for the answer to its burst.
+    pub const AWAIT: u32 = 1 << 20;
+    /// Core 3: the answer is good DATA, to be ACKed.
+    pub const ACK: u32 = 1 << 21;
+    /// Core 3: the answer has been decoded.
+    pub const END: u32 = 1 << 22;
+    /// FIFO0 holds commands (core 0's trigger).
+    pub const COMMANDS: u32 = 1 << 24;
+    /// FIFO1 has room for a reply (core 0's trigger).
+    pub const REPLY_ROOM: u32 = 1 << 26;
+    /// FIFO2 holds edge records (core 3's trigger).
+    pub const EDGES: u32 = 1 << 28;
+    /// FIFO3 has room for a record word (core 3's trigger).
+    pub const RECORD_ROOM: u32 = 1 << 30;
+}
+
 /// The state of the bus lines when idle, which shows what is attached.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Line {

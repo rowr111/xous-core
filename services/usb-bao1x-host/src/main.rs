@@ -7,9 +7,9 @@
 //!
 //! Before the host starts, the bus check (`diag`) tests the BIO and the
 //! fixture step by step and logs what it finds. The console's `usbhost`
-//! command reaches the service through `api`: the status and core 3's
-//! statistics while the host runs, the bus check again, and the device's
-//! power.
+//! command reaches the service through `api`: the status, core 3's
+//! statistics and the BIO's FIFO levels and event bits while the host runs,
+//! the bus check again, and the device's power.
 
 #[cfg(target_os = "xous")]
 fn main() -> ! {
@@ -25,7 +25,7 @@ fn main() -> ! {
 #[cfg(not(target_os = "xous"))]
 fn main() {
     eprintln!(
-        "usb-bao1x-host is a Xous service: cargo xtask dabao dabao-console usb-bao1x-host.\n\
+        "usb-bao1x-host is a Xous service: cargo xtask dabao dabao-console usb-bao1x-host --app-feature bio-usb-host.\n\
          bio-sim-host (feature \"sim\") runs the same stack against bio-sim."
     );
     std::process::exit(2);
@@ -136,6 +136,7 @@ mod service {
                             request.answer(text);
                         }
                         Opcode::Stats => request.answer(keep.with_bio(stats)),
+                        Opcode::Snapshot => request.answer(keep.with_bio(bio_state)),
                         _ => return Ok(request),
                     },
                 }
@@ -225,6 +226,10 @@ mod service {
                 request.answer(stats(bio));
                 powered
             }
+            Opcode::Snapshot => {
+                request.answer(bio_state(bio));
+                powered
+            }
             // The server thread answers these itself.
             Opcode::LogDebug | Opcode::LogInfo => {
                 request.answer(String::new());
@@ -283,6 +288,17 @@ mod service {
             ),
             Err(e) => format!("core 3: no statistics ({e})"),
         }
+    }
+
+    /// The FIFO levels and event bits, three times 1 ms apart, with the
+    /// cores' program counters in the BIO server's log.
+    fn bio_state(bio: &mut Bio<HwLink>) -> String {
+        let (samples, pcs_logged) = diag::look(bio, 1_000);
+        let mut lines: Vec<String> = samples.iter().map(diag::describe_snapshot).collect();
+        if pcs_logged {
+            lines.push(diag::PCS_LOGGED.to_string());
+        }
+        lines.join("\n")
     }
 
     /// Receives the console's requests and hands them to the host thread,

@@ -100,7 +100,9 @@ mod ws2812;
 use ws2812::*;
 mod touch;
 use touch::*;
+#[cfg(not(feature = "bio-usb-host"))]
 mod bio;
+#[cfg(not(feature = "bio-usb-host"))]
 use bio::*;
 mod usbhost;
 use usbhost::*;
@@ -117,6 +119,7 @@ pub struct CmdEnv {
     aes_cmd: Aes,
     ws2812_cmd: Ws2812,
     touch_cmd: Touch,
+    #[cfg(not(feature = "bio-usb-host"))]
     bio: BioLoader,
     usbhost_cmd: UsbHostCmd,
 }
@@ -149,6 +152,7 @@ impl CmdEnv {
             aes_cmd,
             ws2812_cmd: Ws2812::new(),
             touch_cmd: Touch::new(),
+            #[cfg(not(feature = "bio-usb-host"))]
             bio: BioLoader::new(),
             usbhost_cmd: UsbHostCmd::new(),
         }
@@ -180,6 +184,7 @@ impl CmdEnv {
             &mut self.aes_cmd,
             &mut self.ws2812_cmd,
             &mut self.touch_cmd,
+            #[cfg(not(feature = "bio-usb-host"))]
             &mut self.bio,
             &mut self.usbhost_cmd,
         ];

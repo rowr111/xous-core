@@ -81,8 +81,13 @@ packets over 64 bytes.
 
 ## On the chip
 
-    cargo xtask dabao dabao-console usb-bao1x-host
+    cargo xtask dabao dabao-console usb-bao1x-host --app-feature bio-usb-host
     git checkout -- loader/src/platform/bao1x/link.x   # xtask rewrites it
+
+`--app-feature bio-usb-host` leaves dabao-console's BIO loader (`bio`) out:
+it claims a BIO core, FIFO0 and pins at boot, and this service needs all of
+the BIO. (On dabao, `--feature` goes only to the services in `xous.uf2`, so
+it would stop the build.)
 
 `hw::HwLink` claims all four BIO cores and FIFOs and the fixture's pins
 (`Pins::DABAO`: D+ BIO18, D- BIO17, DIR BIO23, power BIO19) from the BIO
@@ -94,7 +99,8 @@ of speed loads core 0 again, as the server sets a core's clock only then.
 Before the host starts, the service runs the bus check and logs one line per
 step, with PASS or FAIL and, on a failure, a hint:
 
-1. the BIO programs answer, and core 0's bit period matches the BIO clock;
+1. the BIO programs answer (core 3 with a STATS record on FIFO3), and core
+   0's bit period matches the BIO clock;
 2. with the device's power off, both lines are low;
 3. with it on, a pull-up shows a device and its speed (the check moves to
    that speed);
@@ -103,7 +109,12 @@ step, with PASS or FAIL and, on a failure, a hint:
 6. core 3's worst-case decoding times, and no dropped packets.
 
 The first failure ends the check, and the host starts anyway. With no
-device plugged in, step 3 fails, which is expected.
+device plugged in, step 3 fails, which is expected. When core 3 has not
+sent something it should have (the STATS record, or an answer it decoded),
+the check logs what the host CPU can see of the BIO (`BioLink::snapshot`:
+the FIFO levels and the event bits, read through the FIFO3 window) three
+times, has the BIO server log each core's program counter, and picks the
+hint from that.
 
 dabao-console's `usbhost` command talks to the running service:
 
@@ -111,12 +122,14 @@ dabao-console's `usbhost` command talks to the running service:
 | --- | --- |
 | `usbhost status` | the speed, the line state, the device's power, the frames, the last device, the counters |
 | `usbhost stats` | core 3's worst cases since the last time |
+| `usbhost bio` | the BIO's FIFO levels and event bits, three times 1 ms apart; the cores' program counters go to the log |
 | `usbhost check` | stops the host, runs the bus check, starts the host again |
 | `usbhost power off` / `on` | turns the device off (the host stops) or on (the host starts) |
 | `usbhost log debug` / `info` | logs every retry, or only what happened |
 
-The service has not run on hardware yet. The bring-up runbook is in the
-bio-usb-bench repository (BRINGUP.md).
+On its first run on a chip the bus check passed steps 1 to 4 and stopped at
+step 5: core 3 decoded the answers, but nothing it sent reached the host.
+The bring-up runbook is in the bio-usb-bench repository (BRINGUP.md).
 
 ## Running against bio-sim
 
@@ -150,6 +163,9 @@ In the bio-usb-bench repository, `scripts/rust_host.py` runs five host cases
 (each device, clean and with one answer in five broken, and the keyboard
 with the host starting at full speed) and checks the simulator's own error
 count too. Its `check_` cases run the bus check on a healthy fixture and on
-broken ones, and check the step that fails and its hint.
+broken ones, and check the step that fails and its hint. One of them breaks
+FIFO3's room event in bio-sim's config, the fault that gives the first chip
+run's log. bio-sim's socket cannot read the event bits, so there the check
+logs no snapshot.
 
 `cargo test -p usb-bao1x-host` runs the unit tests, which need no simulator.

@@ -51,6 +51,10 @@ bio-math-test = ["bio-lib/c-math-test"]
 bio-wheel-test = ["bio-lib/c-colorwheel"]
 ctap-bringup = []
 extra-cmds = []
+# The image includes usb-bao1x-host, the USB host on the BIO, which claims
+# all of the BIO: leave out the BIO loader (`bio`), which would claim a core,
+# FIFO0 and pins at boot.
+bio-usb-host = []
 aestests = ["aes"]
 
 default = []

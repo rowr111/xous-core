@@ -22,8 +22,8 @@ use bao1x_api::bio_resources::*;
 use bao1x_hal::bio::{Bio, CoreCsr};
 use utralib::utra::bio_bdma;
 
-use crate::link::{BioLink, bit_rate};
-use crate::protocol::Pins;
+use crate::link::{BioLink, Snapshot, bit_rate};
+use crate::protocol::{Pins, RX_FIFO};
 
 /// Why the BIO could not be set up.
 #[derive(Debug)]
@@ -274,5 +274,25 @@ impl BioLink for HwLink {
 
     fn bio_clock_hz(&self) -> Option<u32> {
         Some(self.claim.bio.get_bio_freq())
+    }
+
+    /// Through the FIFO3 window: every FIFO's page also shows the levels of
+    /// all four and the event bits.
+    fn snapshot(&mut self) -> Option<Snapshot> {
+        let csr = &self.fifos[RX_FIFO].csr;
+        Some(Snapshot {
+            levels: LEVEL.map(|field| csr.rf(field) as u8),
+            events: csr.r(bio_bdma::SFR_EVENT_STATUS),
+        })
+    }
+
+    /// The BIO server logs each core's SFR_DBG at Info level: the program
+    /// counter (a byte address in the core's 4 KiB) in bits 11:0, and bit
+    /// 12 if the core trapped. Only the server maps those registers.
+    fn log_cores(&mut self) -> bool {
+        for core in [BioCore::Core0, BioCore::Core1, BioCore::Core2, BioCore::Core3] {
+            self.claim.bio.debug(core);
+        }
+        true
     }
 }

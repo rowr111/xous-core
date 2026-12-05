@@ -31,6 +31,27 @@ pub trait BioLink {
     fn bio_clock_hz(&self) -> Option<u32> {
         None
     }
+
+    /// The FIFO levels and the event bits, if this link can read them
+    /// (bio-sim's socket cannot).
+    fn snapshot(&mut self) -> Option<Snapshot> {
+        None
+    }
+
+    /// Has each core's program counter logged, if this link can (on the
+    /// chip the BIO server logs them). Returns whether it did.
+    fn log_cores(&mut self) -> bool {
+        false
+    }
+}
+
+/// What the host CPU can read of the BIO without asking a core.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The words waiting in each FIFO (0 to 8).
+    pub levels: [u8; 4],
+    /// The event bits (see [`crate::protocol::events`]).
+    pub events: u32,
 }
 
 /// Core 0's quantum clock for a speed, in Hz.

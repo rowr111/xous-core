@@ -1,14 +1,15 @@
 //! `usbhost`: asks the usb-bao1x-host service (the USB host on the BIO) how
-//! the bus is doing, runs its bus check again, and turns the device's power
-//! off and on.
+//! the bus is doing and what the BIO looks like, runs its bus check again,
+//! and turns the device's power off and on.
 
 use usb_bao1x_host::api::{Opcode, UsbHost};
 
 use crate::{CommonEnv, ShellCmdApi};
 
-const HELP: &str = "usbhost status|stats|check|power on|power off|log debug|log info
+const HELP: &str = "usbhost status|stats|bio|check|power on|power off|log debug|log info
   status     the host's speed, the bus, the last device and the transfer counts
   stats      core 3's worst cases since the last time
+  bio        the BIO's FIFO levels and event bits; the cores' PCs go to the log
   check      stop the host, run the bus check (a few seconds), start the host again
   power      turn the device off (the host stops) or on (the host starts)
   log        log every retry (debug), or only what happened (info)";
@@ -30,6 +31,7 @@ impl<'a> ShellCmdApi<'a> for UsbHostCmd {
         let op = match (tokens.next(), tokens.next()) {
             (Some("status"), None) => Opcode::Status,
             (Some("stats"), None) => Opcode::Stats,
+            (Some("bio"), None) => Opcode::Snapshot,
             (Some("check"), None) => Opcode::Check,
             (Some("power"), Some("on")) => Opcode::PowerOn,
             (Some("power"), Some("off")) => Opcode::PowerOff,

@@ -3,7 +3,8 @@
 //! failure, and the first failure ends the check. It needs nothing above
 //! the BIO programs: no enumeration, no driver.
 //!
-//! 1. The BIO programs answer, and core 0's bit period matches its clock.
+//! 1. The BIO programs answer (core 3 with a STATS record on FIFO3), and
+//!    core 0's bit period matches its clock.
 //! 2. With the device's power off, both lines are low.
 //! 3. With it on, a pull-up shows a device and its speed (the check moves
 //!    to that speed, as the host does).
@@ -15,8 +16,8 @@ use std::fmt::Write;
 
 use crate::bio::{Bio, BioError};
 use crate::controller::Config;
-use crate::link::{BioLink, bit_rate};
-use crate::protocol::{Line, RxPacket, XferOutcome, packet_flags};
+use crate::link::{BioLink, Snapshot, bit_rate};
+use crate::protocol::{Line, RxPacket, XferOutcome, events, packet_flags};
 use crate::usb::{self, pid};
 
 /// The number of steps.
@@ -38,6 +39,14 @@ const FRAMES_US: u32 = 3_000;
 const TRIES: usize = 5;
 /// The latest the CRC verdict may come and still allow the ACK in time.
 const VERDICT_LIMIT_BITS: f32 = 9.5;
+/// Snapshots of the BIO taken when core 3 has not sent what it should have,
+/// and the time between them.
+const SAMPLES: usize = 3;
+const SAMPLE_GAP_MS: u32 = 1;
+
+/// Where the cores' program counters go when the link can show them.
+pub const PCS_LOGGED: &str = "the BIO server logs each core's program counter (DBG_Core0 to DBG_Core3): \
+                              the byte address in bits 11:0, and 0x1000 set if the core trapped";
 
 /// What the check saw: one line per step, and the tries of step 5.
 #[derive(Clone, Debug, Default)]
@@ -188,18 +197,31 @@ impl<L: BioLink> Check<'_, L> {
         }
         let speed = if full { "full" } else { "low" };
         let period = self.bit_period();
-        let Some(hz) = self.bio.link().bio_clock_hz() else {
-            return Ok(format!("{speed} speed, bit period {period:.3} cycles"));
+        let saw = match self.bio.link().bio_clock_hz() {
+            None => format!("{speed} speed, bit period {period:.3} cycles"),
+            Some(hz) => {
+                let expected = hz as f32 / bit_rate(full) as f32;
+                let saw = format!("{speed} speed, bit period {period:.3} cycles (expected {expected:.3})");
+                if (period - expected).abs() > expected / 100.0 {
+                    return Err(Failure::new(
+                        saw,
+                        "core 0's clock divider is wrong for the BIO clock: nothing on the bus will work until it \
+                         is right",
+                    ));
+                }
+                saw
+            }
         };
-        let expected = hz as f32 / bit_rate(full) as f32;
-        let saw = format!("{speed} speed, bit period {period:.3} cycles (expected {expected:.3})");
-        if (period - expected).abs() > expected / 100.0 {
-            return Err(Failure::new(
-                saw,
-                "core 0's clock divider is wrong for the BIO clock: nothing on the bus will work until it is right",
-            ));
+        // Core 3 answers only on FIFO3, which nothing before step 5 uses: a
+        // STATS record shows that what it sends reaches the host.
+        match self.bio.stats() {
+            Ok(_) => Ok(format!("{saw}; core 3 reports on FIFO3")),
+            Err(BioError::NoAnswer) => {
+                let hint = self.unreported();
+                Err(Failure::new(format!("{saw}; no STATS record from core 3"), hint))
+            }
+            Err(e) => Err(e.into()),
         }
-        Ok(saw)
     }
 
     fn power_off(&mut self) -> Step {
@@ -341,10 +363,32 @@ impl<L: BioLink> Check<'_, L> {
             match answer {
                 Some(p) if good(outcome, &p) => return Ok(Some(p)),
                 Some(p) => seen.answer(&p),
-                None => seen.outcome(outcome),
+                None => {
+                    seen.outcome(outcome);
+                    // The BIO right after the first answer core 3 decoded
+                    // but did not report says the most about why.
+                    if seen.unreported > 0 && seen.unreported_hint.is_none() {
+                        seen.unreported_hint = Some(self.unreported());
+                    }
+                }
             }
         }
         Err(seen.failure(name))
+    }
+
+    /// Core 3 has not sent something it should have: an answer it decoded,
+    /// or a STATS record. Logs what the host can see of the BIO and returns
+    /// the hint that fits it.
+    fn unreported(&mut self) -> &'static str {
+        let gap_us = self.config.us_per_ms.saturating_mul(SAMPLE_GAP_MS);
+        let (samples, pcs_logged) = look(self.bio, gap_us);
+        for s in &samples {
+            self.report.info(format!("    BIO: {}", describe_snapshot(s)));
+        }
+        if pcs_logged {
+            self.report.info(format!("    {PCS_LOGGED}"));
+        }
+        explain(&samples)
     }
 
     fn get_descriptor(&mut self) -> Step {
@@ -410,6 +454,10 @@ struct Seen {
     naks: usize,
     stalls: usize,
     other: usize,
+    /// Answers core 3 decoded (core 0 went on) but never reported.
+    unreported: usize,
+    /// The hint that fits what the BIO looked like after the first of them.
+    unreported_hint: Option<&'static str>,
 }
 
 impl Seen {
@@ -417,7 +465,7 @@ impl Seen {
         match outcome {
             XferOutcome::Timeout => self.timeouts += 1,
             XferOutcome::NoEnd => self.unfinished += 1,
-            XferOutcome::Ack | XferOutcome::Answer => self.other += 1,
+            XferOutcome::Ack | XferOutcome::Answer => self.unreported += 1,
         }
     }
 
@@ -434,7 +482,9 @@ impl Seen {
     }
 
     fn failure(&self, stage: &str) -> Failure {
-        let hint = if self.timeouts == TRIES {
+        let hint = if let Some(hint) = self.unreported_hint {
+            hint
+        } else if self.timeouts == TRIES {
             "no answer at all: check that DIR (ch3) goes high right after the host's EOP, that the packets \
              reach the device (scope), that D+ and D- are not swapped (the device then shows the other \
              speed's pull-up in step 3), and the edge cores' clock (BRINGUP.md, \"What differs\")"
@@ -450,11 +500,81 @@ impl Seen {
         };
         Failure::new(
             format!(
-                "{stage}: {} tries, {} without an answer, {} broken, {} unfinished, {} NAK, {} STALL, {} other",
-                TRIES, self.timeouts, self.broken, self.unfinished, self.naks, self.stalls, self.other
+                "{stage}: {} tries, {} without an answer, {} broken, {} unfinished, {} NAK, {} STALL, {} other, \
+                 {} not reported by core 3",
+                TRIES,
+                self.timeouts,
+                self.broken,
+                self.unfinished,
+                self.naks,
+                self.stalls,
+                self.other,
+                self.unreported
             ),
             hint,
         )
+    }
+}
+
+/// What the host can see of the BIO: three snapshots `gap_us` apart (none if
+/// the link cannot take them), with each core's program counter logged if
+/// the link can. Returns the snapshots and whether the program counters
+/// were logged ([`PCS_LOGGED`] says where).
+pub fn look<L: BioLink>(bio: &mut Bio<L>, gap_us: u32) -> (Vec<Snapshot>, bool) {
+    let mut samples = Vec::with_capacity(SAMPLES);
+    for i in 0..SAMPLES {
+        if i > 0 {
+            bio.wait_us(gap_us);
+        }
+        match bio.link().snapshot() {
+            Some(s) => samples.push(s),
+            None => break,
+        }
+    }
+    let pcs_logged = bio.link().log_cores();
+    (samples, pcs_logged)
+}
+
+/// A snapshot as the log shows it: the FIFO levels, then the event bits the
+/// programs use, in bit order (BRINGUP.md says what they mean).
+pub fn describe_snapshot(s: &Snapshot) -> String {
+    use events::*;
+    let yes = |bit: u32| if s.events & bit != 0 { "yes" } else { "no" };
+    let [l0, l1, l2, l3] = s.levels;
+    format!(
+        "FIFO levels {l0} {l1} {l2} {l3}; TX {}, STATS asked {}, AWAIT {}, FIFO1 room {}, edges waiting {}, \
+         FIFO3 room {}; bit time {:.2} cycles; event bits {:#010x}",
+        yes(TX),
+        yes(STATS),
+        yes(AWAIT),
+        yes(REPLY_ROOM),
+        yes(EDGES),
+        yes(RECORD_ROOM),
+        ((s.events >> BIT_TIME_SHIFT) & BIT_TIME_MASK) as f32 / 4.0,
+        s.events
+    )
+}
+
+/// The hint that fits what the snapshots show when core 3 has not sent what
+/// it should have; without snapshots, a general one.
+fn explain(samples: &[Snapshot]) -> &'static str {
+    use events::*;
+    if samples.is_empty() {
+        "core 3 sent nothing on FIFO3; on the chip the check shows the FIFO levels and event bits here, which \
+         BRINGUP.md explains"
+    } else if samples.iter().all(|s| s.levels[2] > 0 || s.events & EDGES != 0) {
+        // Between packets FIFO2 is empty almost all of the time.
+        "edge records keep coming, so core 3 never gets back to sending: something toggles D+ or D- all the \
+         time (a scope shows it; a host needs 15k pull-downs on both lines), or cores 1 and 2 are clocked from \
+         the wrong pins"
+    } else if samples.iter().any(|s| s.levels[3] > 0) {
+        "records wait in FIFO3: core 3 sends, but later than the host waits for an answer (200 bit times)"
+    } else if samples.iter().all(|s| s.events & RECORD_ROOM == 0) {
+        "FIFO3 is empty, but its room event (bit 30) is off: the FIFO3 event trigger (level 7 or less) does \
+         not work, so core 3 holds back everything it decodes"
+    } else {
+        "core 3 could send but does not: it is stuck or has trapped; the BIO server's DBG_Core3 line gives its \
+         program counter"
     }
 }
 
@@ -550,5 +670,38 @@ mod tests {
         let broken = Seen { timeouts: 2, broken: 3, ..Seen::default() };
         assert!(broken.failure("IN").hint.starts_with("answers come back broken"));
         assert!(broken.failure("IN").saw.contains("3 broken"));
+        // What the BIO showed after an unreported answer comes before the rest.
+        let lost = Seen { timeouts: 1, unreported: 4, unreported_hint: Some("look here"), ..Seen::default() };
+        assert_eq!(lost.failure("SETUP").hint, "look here");
+        assert!(lost.failure("SETUP").saw.ends_with("0 other, 4 not reported by core 3"));
+    }
+
+    #[test]
+    fn snapshots() {
+        let s = Snapshot {
+            levels: [0, 1, 0, 8],
+            events: events::TX | events::REPLY_ROOM | 233 << events::BIT_TIME_SHIFT,
+        };
+        assert_eq!(
+            describe_snapshot(&s),
+            "FIFO levels 0 1 0 8; TX yes, STATS asked no, AWAIT no, FIFO1 room yes, edges waiting no, FIFO3 room \
+             no; bit time 58.25 cycles; event bits 0x04021d20"
+        );
+    }
+
+    #[test]
+    fn explanations() {
+        use events::*;
+        let quiet = Snapshot { levels: [0; 4], events: REPLY_ROOM | RECORD_ROOM };
+        let edges = Snapshot { levels: [0, 0, 2, 0], events: REPLY_ROOM | RECORD_ROOM | EDGES };
+        let waiting = Snapshot { levels: [0, 0, 0, 3], ..quiet };
+        let no_room = Snapshot { levels: [0; 4], events: REPLY_ROOM };
+        assert!(explain(&[]).starts_with("core 3 sent nothing on FIFO3"));
+        assert!(explain(&[edges; 3]).starts_with("edge records keep coming"));
+        // One look at an empty FIFO2 rules out a flood.
+        assert!(explain(&[edges, quiet, edges]).starts_with("core 3 could send"));
+        assert!(explain(&[quiet, waiting, quiet]).starts_with("records wait in FIFO3"));
+        assert!(explain(&[no_room; 3]).starts_with("FIFO3 is empty, but its room event"));
+        assert!(explain(&[quiet; 3]).starts_with("core 3 could send"));
     }
 }
