@@ -1,0 +1,57 @@
+[package]
+name = "usb-bao1x-host"
+version = "0.1.0"
+edition = "2021"
+description = "USB 1.1 host on the Baochip-1x BIO, with cotton-usb-host on top"
+
+[features]
+default = ["host"]
+# The USB host itself. Without it the crate is only the message interface
+# (`api`), which is what the console's `usbhost` command needs.
+host = [
+    "dep:cotton-usb-host",
+    "dep:cotton-usb-host-hid",
+    "dep:cotton-usb-host-msc",
+    "dep:cotton-scsi",
+    "dep:critical-section",
+    "dep:futures",
+]
+# The bio-sim runner: drives a simulated BIO over bio-sim's driven socket.
+sim = ["host"]
+# xtask builds every app on a Dabao with these.
+bao1x = ["utralib/bao1x"]
+board-dabao = ["bao1x-hal/board-dabao"]
+
+[dependencies]
+cotton-usb-host = { version = "0.3.0", default-features = false, optional = true }
+cotton-usb-host-hid = { version = "0.2.0", default-features = false, optional = true }
+cotton-usb-host-msc = { version = "0.3.0", default-features = false, optional = true }
+cotton-scsi = { version = "0.2.0", default-features = false, optional = true }
+# cotton needs a critical-section implementation; the std one is a mutex.
+# (cotton's own "std" feature would also pull in its mocking library.)
+critical-section = { version = "1.2.0", features = ["std"], optional = true }
+futures = { version = "0.3.34", default-features = false, features = ["executor"], optional = true }
+log = "0.4.35"
+
+# The service itself, on the chip (the same versions as the other dabao apps).
+[target.'cfg(target_os = "xous")'.dependencies]
+bao1x-api = { path = "../../libs/bao1x-api" }
+bao1x-hal = { path = "../../libs/bao1x-hal", features = ["std"] }
+log-server = { package = "xous-api-log", version = "0.1.71" }
+num-derive = { version = "0.4.2", default-features = false }
+num-traits = { version = "0.2.14", default-features = false }
+rkyv = { version = "0.8.8", default-features = false, features = ["std", "alloc"] }
+utralib = { version = "0.1.27", default-features = false }
+xous = "0.9.71"
+xous-ipc = "0.10.12"
+xous-names = { package = "xous-api-names", version = "0.9.73" }
+
+[[bin]]
+name = "usb-bao1x-host"
+path = "src/main.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "bio-sim-host"
+path = "src/bin/bio-sim-host.rs"
+required-features = ["sim"]
